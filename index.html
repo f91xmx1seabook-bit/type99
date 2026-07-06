@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>單字保衛戰：太空版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+        body { font-family: 'Orbitron', sans-serif; background: black; }
+        .falling-word { position: absolute; font-size: 1.5rem; font-weight: bold; text-shadow: 0 0 10px #00f3ff; pointer-events: none; }
+        .key-btn { transition: all 0.1s; }
+        .key-active { background-color: #06b6d4 !important; transform: scale(0.95); }
+    </style>
+</head>
+<body class="text-cyan-400 h-screen flex flex-col overflow-hidden">
+
+    <div class="flex justify-between items-center p-4 bg-gray-900/80 border-b border-cyan-900">
+        <div class="text-2xl font-bold text-white">SPACE DEFENSE</div>
+        <div class="flex gap-6 text-lg">
+            <span>❤️ <span id="lives">3</span></span>
+            <span>⏱️ <span id="timer">30</span>s</span>
+        </div>
+        <div id="score" class="text-xl font-bold">SCORE: 0</div>
+    </div>
+
+    <div class="flex-grow flex flex-col md:flex-row">
+        <div id="game-area" class="flex-grow relative border-r border-cyan-900 bg-black">
+            <div id="start-screen" class="absolute inset-0 flex flex-col items-center justify-center bg-black/90 z-20">
+                <h1 class="text-5xl font-bold mb-8 text-white">單字保衛戰</h1>
+                <button onclick="startGame()" class="bg-cyan-600 px-10 py-4 rounded text-2xl font-bold hover:bg-cyan-500">啟動遊戲</button>
+            </div>
+            <div id="game-over-screen" class="hidden absolute inset-0 flex flex-col items-center justify-center bg-black/90 z-20">
+                <h2 class="text-3xl mb-4 text-red-500" id="final-score-text">MISSION FAILED</h2>
+                <input type="text" id="playerName" placeholder="駕駛代號" class="bg-gray-800 text-white p-2 rounded mb-4 w-48 text-center border border-cyan-500">
+                <button onclick="saveToCloud()" class="bg-cyan-600 px-8 py-2 rounded">上傳航行紀錄</button>
+            </div>
+        </div>
+
+        <div class="w-full md:w-64 bg-gray-900/50 p-4">
+            <h3 class="text-xl font-bold mb-4 text-white">排行榜 (Top 5)</h3>
+            <div id="leaderboard" class="text-sm text-cyan-200">讀取中...</div>
+        </div>
+    </div>
+
+    <!-- 鍵盤區 -->
+    <div id="keyboard" class="bg-gray-900 p-4 flex flex-col items-center gap-2 border-t border-cyan-900">
+        <div class="flex gap-1" id="row1"></div>
+        <div class="flex gap-1" id="row2"></div>
+        <div class="flex gap-1" id="row3"></div>
+    </div>
+
+    <script>
+        // 替換下方 URL 為您的 GAS 部署網址
+        const GAS_URL = "https://script.google.com/macros/s/AKfycbxP8A_yGd9fMxBDkt1PLHRBINEGHQkiXFHtCVR-w6B5-xbdUaQfOW4SIo7J_atHpZBt-g/exec"; 
+        const words = ["APPLE", "BANANA", "TIGER", "HOUSE", "MOUSE", "SCHOOL", "FRIEND", "WATER", "CHAIR", "TABLE"];
+        const layout = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
+        let activeWords = [], score = 0, lives = 3, timeLeft = 30, gameActive = false, timerInterval;
+
+        layout.forEach((row, i) => {
+            const rowDiv = document.getElementById(`row${i + 1}`);
+            row.split('').forEach(char => {
+                const btn = document.createElement('button');
+                btn.textContent = char;
+                btn.id = `key-${char}`;
+                btn.className = "key-btn bg-gray-800 hover:bg-cyan-700 w-8 h-10 sm:w-10 sm:h-12 rounded border border-cyan-500 text-cyan-100 font-bold";
+                btn.onclick = () => processInput(char);
+                rowDiv.appendChild(btn);
+            });
+        });
+
+        async function fetchLeaderboard() {
+            try {
+                const res = await fetch(GAS_URL, { method: 'GET', mode: 'cors' });
+                const data = await res.json();
+                document.getElementById('leaderboard').innerHTML = data.sort((a, b) => b.score - a.score).slice(0, 5)
+                    .map((s, i) => `<div class="flex justify-between border-b border-cyan-900 py-1"><span>${i+1}. ${s.name}</span><span>${s.score}</span></div>`).join('');
+            } catch (e) { document.getElementById('leaderboard').innerHTML = "排行榜載入失敗"; }
+        }
+
+        function startGame() {
+            score = 0; lives = 3; timeLeft = 30; gameActive = true;
+            document.getElementById('score').textContent = `SCORE: 0`;
+            document.getElementById('lives').textContent = 3;
+            document.getElementById('timer').textContent = 30;
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('game-over-screen').classList.add('hidden');
+            activeWords.forEach(w => w.el.remove());
+            activeWords = [];
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                document.getElementById('timer').textContent = timeLeft;
+                if (timeLeft <= 0) endGame();
+            }, 1000);
+            spawnWord();
+            requestAnimationFrame(update);
+        }
+
+        function processInput(char) {
+            if (!gameActive) return;
+            const btn = document.getElementById(`key-${char}`);
+            if (btn) {
+                btn.classList.add('key-active');
+                setTimeout(() => btn.classList.remove('key-active'), 150);
+            }
+            activeWords.forEach((item, index) => {
+                if (item.el.dataset.hidden === char) {
+                    playWord(item.el.dataset.word);
+                    score += 10;
+                    document.getElementById('score').textContent = `SCORE: ${score}`;
+                    item.el.remove();
+                    activeWords.splice(index, 1);
+                }
+            });
+        }
+
+        function spawnWord() {
+            if (!gameActive) return;
+            const original = words[Math.floor(Math.random() * words.length)];
+            const hiddenIdx = Math.floor(Math.random() * original.length);
+            const el = document.createElement('div');
+            el.className = "falling-word text-white";
+            el.style.left = Math.random() * (document.getElementById('game-area').clientWidth - 150) + "px";
+            el.dataset.word = original;
+            el.dataset.hidden = original[hiddenIdx];
+            el.textContent = original.split("").map((c, i) => i === hiddenIdx ? "_" : c).join(" ");
+            document.getElementById('game-area').appendChild(el);
+            activeWords.push({ el, top: 0, speed: 1.5 + Math.random() });
+            setTimeout(spawnWord, 2000);
+        }
+
+        function update() {
+            if (!gameActive) return;
+            activeWords.forEach((item, index) => {
+                item.top += item.speed;
+                item.el.style.top = item.top + "px";
+                if (item.top > document.getElementById('game-area').clientHeight - 50) {
+                    item.el.remove();
+                    activeWords.splice(index, 1);
+                    lives--;
+                    document.getElementById('lives').textContent = lives;
+                    if (lives <= 0) endGame();
+                }
+            });
+            requestAnimationFrame(update);
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if (!gameActive) return;
+            processInput(e.key.toUpperCase());
+        });
+
+        function playWord(word) {
+            const utterance = new SpeechSynthesisUtterance(word);
+            utterance.lang = 'en-US';
+            window.speechSynthesis.speak(utterance);
+        }
+
+        function endGame() {
+            gameActive = false;
+            clearInterval(timerInterval);
+            document.getElementById('game-over-screen').classList.remove('hidden');
+            document.getElementById('final-score-text').textContent = `SCORE: ${score}`;
+            document.getElementById('final-score-text').dataset.score = score;
+        }
+
+        async function saveToCloud() {
+            const name = document.getElementById('playerName').value || "PILOT";
+            try {
+                await fetch(GAS_URL, { 
+                    method: 'POST', 
+                    mode: 'cors', 
+                    body: JSON.stringify({ name, score }) 
+                });
+                alert("航行紀錄已同步至雲端！");
+                location.reload();
+            } catch (e) { alert("無法連接資料庫，請檢查 Web App 權限"); }
+        }
+
+        fetchLeaderboard();
+    </script>
+</body>
+</html>
